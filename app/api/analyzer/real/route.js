@@ -34,8 +34,8 @@ export async function POST(req) {
 
     let profile, media;
     try {
-      profile = await fetchProfile(token);
-      media = await fetchMedia(token, 25);
+      profile = await fetchProfile(token, row.ig_user_id);
+      media = await fetchMedia(token, row.ig_user_id, 25);
     } catch (e) {
       const expired = e.status === 400 || e.status === 401 || e.igCode === 190;
       return json({
@@ -45,7 +45,7 @@ export async function POST(req) {
       }, 502);
     }
     // Refresh stored profile snapshot (token unchanged).
-    const exp = row.token_expires_at ? new Date(row.token_expires_at) : new Date(Date.now() + 3600e3);
+    const exp = row.token_expires_at ? new Date(row.token_expires_at) : null;
     await saveInstagramAccount(user.id, profile, token, exp).catch(() => {});
 
     // Insights: best-effort per media (first 10), failure reason surfaced.

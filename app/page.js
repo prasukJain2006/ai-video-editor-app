@@ -12,6 +12,7 @@ const IG_MESSAGES = {
   "already-linked": ["Ye Instagram account pehle se kisi aur account se linked hai. Pehle wahan se disconnect karo.", "err"],
   "login-first": ["Link karne ke liye pehle apne account me login raho, phir Instagram connect karo.", "err"],
   "too-many": ["Bahut zyada try ho gaya. Thodi der baad dobara try karo.", "err"],
+  "no-ig-account": ["Login to ho gaya, par is Meta account se koi Instagram Creator/Business account juda nahi mila. Instagram ko professional (Creator/Business) account banao aur Meta login me use select karo, phir dobara try karo.", "err"],
   error: ["Instagram login me gadbad ho gayi. Dobara try karo; agar baar-baar ho to setup check karna padega.", "err"],
   linked: ["Instagram connect ho gaya ✅ Ab Analyzer me real profile analysis chal sakta hai.", "ok"],
   "logged-in": ["Instagram se login ho gaya ✅", "ok"],

@@ -2,7 +2,7 @@ import crypto from "crypto";
 import { ensureSchema } from "../../../../../lib/db.js";
 import { createToken, sessionCookie, currentUser } from "../../../../../lib/auth.js";
 import {
-  instagramConfigured, appUrl, exchangeCode, fetchProfile, saveInstagramAccount,
+  instagramConfigured, appUrl, exchangeCode, discoverInstagramAccount, saveInstagramAccount,
 } from "../../../../../lib/instagram.js";
 import { scrub } from "../../../../../lib/crypto.js";
 import { rateLimit, clientIp } from "../../../../../lib/security.js";
@@ -50,8 +50,8 @@ export async function GET(req) {
     }
 
     const { token, expiresAt } = await exchangeCode(req, code);
-    const profile = await fetchProfile(token);
-    if (!profile.igUserId) return back(base, "error");
+    const profile = await discoverInstagramAccount(token);
+    if (!profile?.igUserId) return back(base, "no-ig-account");
 
     const sql = await ensureSchema();
     const existing = await sql`SELECT user_id FROM instagram_accounts WHERE ig_user_id = ${profile.igUserId}`;

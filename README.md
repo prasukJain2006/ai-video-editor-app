@@ -4,13 +4,14 @@ Raw videos upload karo, AI important hisse rakhega, captions lagayega, thumbnail
 aur **Instagram login** ke baad tumhare asal profile (posts/reels/insights) ko dekhkar niche
 auto-select karke suggestions dega.
 
-Stack: Next.js 15 (App Router) + Neon Postgres + Gemini API + Instagram API with Instagram Login.
+Stack: Next.js 15 (App Router) + Neon Postgres + Gemini API + Instagram API with Unified Login
+(Facebook Login for Business + configuration — naye Meta apps me Instagram Login nahi milta).
 AI Prompt App wala hi proven pattern: email + mandatory authenticator 2FA + recovery codes,
 rate limits, lockouts, TOTP replay protection, account deletion.
 
 ## Features
-- **Instagram login** (OAuth, read-only scopes `instagram_business_basic` +
-  `instagram_business_manage_insights`). Login se alag Instagram account banta hai;
+- **Instagram login** (Meta Unified Login OAuth; configuration me sirf read-only
+  permissions `instagram_basic` + `instagram_manage_insights`). Login se alag Instagram account banta hai;
   email account se link sirf logged-in rehte hue hota hai — kabhi silent auto-link nahi.
 - **Email signup/login + mandatory two-step** (QR setup + 8 recovery codes).
 - **Editor:** multiple video upload (files device par hi), AI keep/cut plan frames se,
@@ -32,8 +33,9 @@ rate limits, lockouts, TOTP replay protection, account deletion.
 |---|---|---|
 | `DATABASE_URL` | Neon connection string. Apne Neon account me **naya database/project** banao (AI Prompt App wala DB reuse mat karo) → connection string copy karo | Haan |
 | `GEMINI_API_KEY` | Google AI Studio (https://aistudio.google.com → Get API key, free tier) | Haan |
-| `INSTAGRAM_APP_ID` | Meta dashboard → **AI Video Editor App** → Instagram API setup → wahan dikhne wala **Instagram App ID** (ye Facebook App ID `1742731364054749` se alag hota hai) | Nahi, par env me hi rakho |
-| `INSTAGRAM_APP_SECRET` | Usi jagah dikhne wala **Instagram App Secret** — khud Vercel me paste karo, **chat/git me kabhi mat bhejo** | Haan |
+| `META_APP_ID` | Meta dashboard → **AI Video Editor App** → App settings → Basic → **App ID** (`1742731364054749`) | Nahi, par env me hi rakho |
+| `META_APP_SECRET` | Usi Basic settings page ka **App Secret** — khud Vercel me paste karo, **chat/git me kabhi mat bhejo** | Haan |
+| `META_CONFIG_ID` | Facebook Login for Business **configuration ID** (neeche Meta registration checklist me banegi) | Nahi, par env me hi rakho |
 | `TOKEN_ENCRYPTION_KEY` | Khud generate karo (neeche command) — Instagram tokens isi se AES-256-GCM encrypt hote hain. **Ek baar set karke badlo mat**, warna saved tokens padhe nahi jayenge (users ko dobara connect karna padega) | Haan |
 | `APP_URL` | Deploy ke baad mila Vercel URL, bina trailing slash: `https://<project>.vercel.app` | Nahi |
 | `NEXT_PUBLIC_APP_URL` | Wahi URL jo `APP_URL` me hai | Nahi |
@@ -54,29 +56,45 @@ fake login nahi karega, AI/database wale kaam setup error denge.
    sakte ho; deploy ke baad URL milte hi dono set karke **redeploy** karo.
 4. Tables pehle use par khud ban jati hain (`CREATE TABLE IF NOT EXISTS`) — migration nahi chalana.
 
-## Meta me registration (deploy ke BAAD, domain milte hi)
+## Meta me registration (Unified Login)
 
-Meta dashboard → **AI Video Editor App** → Instagram API setup / Basic settings me ye exact
-URLs daalo (`<domain>` = tumhara Vercel URL, jaise `ai-video-editor.vercel.app`):
+Login **Facebook Login for Business configuration** se hota hai. Meta dashboard →
+**AI Video Editor App** me ye setup karo (`<domain>` = tumhara Vercel URL,
+jaise `ai-video-editor-app-azure.vercel.app`):
 
-| Jagah | Exact value |
-|---|---|
-| **Valid OAuth Redirect URI** (Instagram business login settings) | `https://<domain>/api/auth/instagram/callback` |
-| **Privacy Policy URL** | `https://<domain>/privacy` |
-| **Terms of Service URL** | `https://<domain>/terms` |
-| **User Data Deletion URL** | `https://<domain>/data-deletion` |
-| **App Domains** | `<domain>` (bina `https://` ke) |
+1. **Configuration banao:** Facebook Login for Business → Configurations → Create.
+   - Login variation: **General** (business integration system-user token).
+   - Assets: **Instagram account required** select karo (user ko apna Instagram
+     Creator/Business account chunna hoga).
+   - Permissions: sirf **`instagram_basic`** aur **`instagram_manage_insights`**
+     (read-only). Publish/comments/messages/ads wali permissions **mat** add karo,
+     aur Meta ki suggested bundled configuration bhi mat banao.
+   - Bani hui configuration ki **ID** copy karke Vercel env me `META_CONFIG_ID` daalo.
+2. **Redirect URL:** Facebook Login for Business → Settings → **Valid OAuth Redirect URIs**
+   me exact ye daalo:
+   `https://<domain>/api/auth/instagram/callback`
+3. **Basic settings** (App settings → Basic):
+   | Jagah | Exact value |
+   |---|---|
+   | **Privacy Policy URL** | `https://<domain>/privacy` |
+   | **Terms of Service URL** | `https://<domain>/terms` |
+   | **User Data Deletion URL** | `https://<domain>/data-deletion` |
+   | **App Domains** | `<domain>` (bina `https://` ke) |
+4. **Website platform:** Basic settings me **Add Platform → Website** karke
+   Site URL `https://<domain>` daalo.
 
 Dhyaan do:
 - Redirect URI **byte-for-byte exact** hona chahiye — trailing slash bhi nahi. Code
   `APP_URL` se redirect URI banata hai, isliye `APP_URL` aur Meta wali value ekdum same rakho.
+- Env vars (`META_APP_ID`, `META_APP_SECRET`, `META_CONFIG_ID`) set karke **redeploy** karo,
+  tabhi Instagram button setup-pending se asal login par jayega.
 - Abhi app **Unpublished** hai aur sirf app-role/tester accounts (jaise @prasuk__jain)
-  Instagram login kar sakte hain. **Public users** ke liye baad me Meta **App Review**
+  login kar sakte hain. **Public users** ke liye baad me Meta **App Review**
   (Advanced Access) + **Business Verification** lagega — code uske liye ready hai,
   kuch submit nahi kiya gaya hai.
-- Sirf read-only permissions hain. Meta ki suggested bundled configuration
-  (ads/publish/comments/messages) **mat banao**.
-- Instagram login sirf **Creator/Business (professional)** accounts ke liye hai.
+- Instagram login sirf **Creator/Business (professional)** accounts ke liye hai,
+  aur login ke time user ko wo Instagram account select karna hoga. Account na mile
+  to app saaf error dikhata hai, fake login nahi.
 
 ## Local chalana
 ```bash
@@ -87,7 +105,8 @@ npm test                     # token encryption tests
 ```
 Local Instagram login test karne ke liye Meta me redirect URI
 `http://localhost:3000/api/auth/instagram/callback` bhi add karna hoga
-(Meta kabhi-kabhi localhost redirect nahi leta — tab Vercel preview/production URL par test karo).
+(Facebook login localhost par aam taur par chal jata hai; na chale to
+Vercel production URL par test karo).
 
 ## Security notes
 - Password: scrypt hash. Session: httpOnly cookie, token DB me hash hokar save.
@@ -95,6 +114,7 @@ Local Instagram login test karne ke liye Meta me redirect URI
   code replay blocked, per-account + per-IP rate limits.
 - Instagram OAuth me CSRF `state` check; token AES-256-GCM encrypted server par,
   client ko kabhi wapas nahi; disconnect/account-delete par token delete.
-- Token expiry se pehle auto-refresh ki koshish hoti hai (long-lived token ~60 din).
+- Unified Login ka system-user token aksar expire nahi hota; expiry mile to save hoti hai.
+  Token invalid ho jaye to app saaf reconnect message deta hai.
 - Saare secrets sirf env vars me; error messages/logs se token/secret scrub hota hai.
 - Video files server par upload nahi hoti; AI ke liye sirf chhote frames jate hain.
