@@ -198,6 +198,12 @@ label.check input { width: auto; margin: 0; }
 .evidence b { display: block; margin-bottom: 6px; }
 .evidence span { display: block; color: var(--muted); font-size: .9rem; }
 .bio-form { max-width: 560px; }
+.inline-error { border: 1px solid rgba(255,107,107,.55); background: rgba(255,107,107,.1);
+  color: var(--text); border-radius: 12px; padding: 12px 14px; margin: 12px 0; }
+.inline-error p { margin: 0 0 10px; }
+p.inline-error { margin: 12px 0; }
+details.bio-fallback summary { cursor: pointer; font-weight: 700; }
+details.bio-fallback summary .badge { margin-left: 8px; }
 
 /* Thumbnail */
 .thumb-grid { display: grid; grid-template-columns: 1.1fr .9fr; gap: 28px; }

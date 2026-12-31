@@ -40,6 +40,9 @@ export default function Home() {
   const [tab, setTab] = useState("editor");
   const [toast, setToast] = useState(null);
   const [niche, setNiche] = useState("Vlog / Lifestyle");
+  // Analyzer ka result yahan cache hota hai taaki tab badalne par
+  // dobara fetch/analysis na ho. { username, result }
+  const [analysisCache, setAnalysisCache] = useState(null);
 
   const say = useCallback((msg, kind = "ok") => {
     setToast({ msg, kind });
@@ -76,7 +79,7 @@ export default function Home() {
           {user && (
             <button className="ghost" onClick={async () => {
               await api("/api/auth/logout", { method: "POST", body: {} }).catch(() => {});
-              setUser(null); setIg(null); say("Logout ho gaya.");
+              setUser(null); setIg(null); setAnalysisCache(null); say("Logout ho gaya.");
             }}>Logout</button>
           )}
         </nav>
@@ -107,7 +110,8 @@ export default function Home() {
             ))}
           </div>
           {tab === "editor" && <Editor niche={niche} say={say} />}
-          {tab === "analyzer" && <Analyzer ig={ig} setup={setup} say={say} setNiche={setNiche} refreshMe={refreshMe} />}
+          {tab === "analyzer" && <Analyzer ig={ig} setup={setup} say={say} setNiche={setNiche} refreshMe={refreshMe}
+            cache={analysisCache} setCache={setAnalysisCache} />}
           {tab === "thumbnail" && <Thumbnail niche={niche} say={say} />}
           {tab === "ideas" && <Ideas niche={niche} say={say} />}
           {tab === "projects" && <Projects say={say} />}
@@ -695,36 +699,60 @@ function Editor({ niche, say }) {
 }
 
 /* ---------------- Analyzer ---------------- */
-function Analyzer({ ig, setup, say, setNiche, refreshMe }) {
-  const [busy, setBusy] = useState(false);
-  const [real, setReal] = useState(null);
+// Instagram connected ho to analysis KHUD chal jata hai — handle/bio
+// type karne ki zaroorat nahi. Result Home me cache hota hai, tab
+// badalne par dobara fetch nahi hota; refresh button alag se hai.
+// Handle se kisi ka profile scrape nahi karte (Instagram ke rules ke
+// khilaf hai) — asal data sirf connected account ka milta hai.
+function Analyzer({ ig, setup, say, setNiche, refreshMe, cache, setCache }) {
+  const [realBusy, setRealBusy] = useState(false);
+  const [realError, setRealError] = useState(null);
+  const [bioBusy, setBioBusy] = useState(false);
+  const [bioError, setBioError] = useState(null);
   const [bio, setBio] = useState({ handle: "", bio: "" });
   const [bioResult, setBioResult] = useState(null);
+  const attemptedRef = useRef(null); // kis username ke liye auto-try ho chuka
 
-  async function runReal() {
-    setBusy(true);
+  const real = cache && ig && cache.username === ig.username ? cache.result : null;
+
+  const runReal = useCallback(async () => {
+    setRealBusy(true); setRealError(null);
     try {
       const d = await api("/api/analyzer/real", { method: "POST", body: {} });
-      setReal(d.result);
+      setCache({ username: ig?.username || d.result.profile?.username, result: d.result });
       if (d.result.analysis.niche) setNiche(d.result.analysis.niche);
-      say("Real analysis ho gaya — niche auto-select kar diya.");
       refreshMe();
-    } catch (e) { say(e.message, "err"); }
-    setBusy(false);
-  }
+    } catch (e) {
+      setRealError(e.message || "Analysis nahi ho paya. Dobara try karo.");
+    }
+    setRealBusy(false);
+  }, [ig?.username, setCache, setNiche, refreshMe]);
+
+  // Auto-analysis: connected account hai aur cache me result nahi hai
+  // to khud chala do. Error par loop nahi — retry button dikhega.
+  useEffect(() => {
+    if (!ig || real || realBusy) return;
+    if (attemptedRef.current === ig.username) return;
+    attemptedRef.current = ig.username;
+    runReal();
+  }, [ig, real, realBusy, runReal]);
+
   async function runBio(e) {
-    e.preventDefault(); setBusy(true);
+    e.preventDefault(); setBioBusy(true); setBioError(null); setBioResult(null);
     try {
       const d = await api("/api/analyzer/bio", { method: "POST", body: bio });
       setBioResult(d.result);
-    } catch (err) { say(err.message, "err"); }
-    setBusy(false);
+    } catch (err) {
+      setBioError(err.message || "Bio analysis nahi ho paya. Dobara try karo.");
+    }
+    setBioBusy(false);
   }
   async function disconnect() {
     if (!confirm("Instagram disconnect karne se saved token delete ho jayega. Pakka?")) return;
     try {
       await api("/api/auth/instagram/disconnect", { method: "POST", body: {} });
-      setReal(null); say("Instagram disconnect ho gaya, token delete."); refreshMe();
+      setCache(null); attemptedRef.current = null;
+      say("Instagram disconnect ho gaya, token delete."); refreshMe();
     } catch (e) { say(e.message, "err"); }
   }
 
@@ -732,7 +760,7 @@ function Analyzer({ ig, setup, say, setNiche, refreshMe }) {
     <section className="panel">
       <div className="panel-head"><h2>Profile Analyzer</h2></div>
       <div className="card ig-card">
-        <h3>◎ Real Instagram analysis</h3>
+        <h3>◎ Tumhara Instagram analysis</h3>
         {ig ? (
           <>
             <div className="ig-profile">
@@ -746,19 +774,38 @@ function Analyzer({ ig, setup, say, setNiche, refreshMe }) {
                 </div>
               </div>
             </div>
-            <p className="muted">Analysis tumhare asal profile, recent 25 posts/reels aur available insights par hoga.
-              Sirf padhne ki permission hai — app kuch post/comment/message nahi karti.</p>
+            {realBusy && (
+              <p className="busy" role="status">⏳ Tumhara profile khud padh raha hai — recent posts,
+                insights aur niche check ho raha hai… kuch second lagega.</p>
+            )}
+            {!realBusy && realError && (
+              <div className="inline-error" role="alert">
+                <p>⚠ Analysis nahi ho paya: {realError}</p>
+                <button className="primary" onClick={runReal}>Dobara try karo</button>
+              </div>
+            )}
+            {!realBusy && !real && !realError && (
+              <p className="muted">Analysis khud shuru ho jayega — kuch type karne ki zaroorat nahi.</p>
+            )}
+            <p className="muted">Sirf padhne ki permission hai — app kuch post/comment/message nahi karti.</p>
             <div className="row">
-              <button className="primary" disabled={busy} onClick={runReal}>
-                {busy ? "Profile padh raha hai…" : "📊 Real analysis chalao"}</button>
-              <button className="danger-ghost" disabled={busy} onClick={disconnect}>Disconnect</button>
+              {real && (
+                <button className="primary" disabled={realBusy} onClick={runReal}>
+                  {realBusy ? "Profile padh raha hai…" : "🔄 Dobara analysis karo"}</button>
+              )}
+              <button className="danger-ghost" disabled={realBusy} onClick={disconnect}>Disconnect</button>
             </div>
           </>
         ) : (
           <>
-            <p className="muted">Instagram connect karo to asal profile dekhkar niche auto-select hoga aur
-              data par based suggestions milengi. Sirf Creator/Business (professional) account chalega.</p>
-            <InstagramButton setup={setup} label="Instagram connect karo" />
+            <p>Bas Instagram connect karo — <b>analysis khud ho jayega</b>, handle ya bio
+              type karne ki zaroorat nahi. Tumhare asal profile, recent posts aur insights
+              dekhkar niche auto-select hoga aur data par based suggestions milengi.</p>
+            <InstagramButton setup={setup} label="Instagram se connect karo — analysis khud ho jayega" />
+            <p className="muted">Sirf Creator/Business (professional) account chalega, aur sirf
+              padhne ki permission mangi jayegi. Kisi aur ka handle daalkar uska profile
+              hum nahi dekh sakte — Instagram ke rules me scraping allowed nahi hai,
+              isliye asal analysis sirf apne connected account ka hota hai.</p>
           </>
         )}
         {real && (
@@ -795,17 +842,21 @@ function Analyzer({ ig, setup, say, setNiche, refreshMe }) {
         )}
       </div>
 
-      <div className="card">
-        <h3>✍ Bio-only analysis <span className="badge warn">ASAL PROFILE NAHI DEKHTA</span></h3>
-        <p className="muted">Ye sirf tumhare likhe handle+bio par andaza hai — posts, followers ya views nahi dekhta.</p>
+      <details className="card bio-fallback">
+        <summary>✍ Instagram connect nahi karna? Sirf bio se andaza lagao
+          <span className="badge warn">ASAL PROFILE NAHI DEKHTA</span></summary>
+        <p className="muted">Ye sirf tumhare likhe handle+bio par andaza hai — posts, followers ya views nahi dekhta.
+          Asal analysis ke liye upar se Instagram connect karo, phir kuch type nahi karna padega.</p>
         <form onSubmit={runBio} className="bio-form">
           <label>Handle<input required value={bio.handle} maxLength={60} placeholder="@username"
             onChange={(e) => setBio({ ...bio, handle: e.target.value })} /></label>
           <label>Bio<textarea required value={bio.bio} maxLength={500} rows={3}
             placeholder="Apna Instagram bio yahan paste karo"
             onChange={(e) => setBio({ ...bio, bio: e.target.value })} /></label>
-          <button disabled={busy}>{busy ? "Ruko…" : "Bio se andaza lagao"}</button>
+          <button disabled={bioBusy}>{bioBusy ? "⏳ Andaza laga raha hai…" : "Bio se andaza lagao"}</button>
         </form>
+        {bioBusy && <p className="busy" role="status">Bio padhkar analysis ban raha hai…</p>}
+        {bioError && <p className="inline-error" role="alert">⚠ {bioError}</p>}
         {bioResult && (
           <div className="result">
             <p className="badge warn">BIO-ONLY · {bioResult.analysis.confidence} confidence</p>
@@ -816,7 +867,7 @@ function Analyzer({ ig, setup, say, setNiche, refreshMe }) {
               <ul>{bioResult.analysis.bioTips.map((s, i) => <li key={i}>{s}</li>)}</ul></>}
           </div>
         )}
-      </div>
+      </details>
     </section>
   );
 }

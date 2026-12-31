@@ -59,3 +59,23 @@ test("caption presets kam se kam 6, sabke font/animation valid", () => {
   assert.equal(segProgress({ start: 2, end: 4 }, 3), 0.5);
   assert.equal(segProgress({ start: 2, end: 4 }, 99), 1);
 });
+
+const { geminiModels, geminiErrorMessage, DEFAULT_MODELS } = await import("../lib/gemini.js");
+test("gemini model list: naye model pehle, purane backup, duplicate nahi", () => {
+  // nayi key par gemini-2.5-flash 404 deta hai — wo pehle nahi hona chahiye
+  assert.notEqual(DEFAULT_MODELS[0], "gemini-2.5-flash");
+  assert.ok(DEFAULT_MODELS.includes("gemini-flash-latest"));
+  assert.ok(DEFAULT_MODELS.includes("gemini-2.5-flash")); // purani key ke liye backup
+  assert.equal(new Set(geminiModels()).size, geminiModels().length);
+  const withEnv = geminiModels("gemini-3.5-flash-lite");
+  assert.equal(withEnv[0], "gemini-3.5-flash-lite");
+  assert.equal(new Set(withEnv).size, withEnv.length); // env wala duplicate nahi
+  assert.equal(geminiModels(" custom-model ")[0], "custom-model");
+});
+test("gemini error message status ke hisaab se Hinglish wajah deta hai", () => {
+  assert.match(geminiErrorMessage(429), /limit/);
+  assert.match(geminiErrorMessage(404), /model/);
+  assert.match(geminiErrorMessage(403), /key/);
+  assert.match(geminiErrorMessage(503), /overloaded/);
+  assert.ok(geminiErrorMessage(0).length > 10);
+});
