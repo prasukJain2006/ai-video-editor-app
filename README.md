@@ -18,6 +18,13 @@ rate limits, lockouts, TOTP replay protection, account deletion.
   timed captions, hook/pacing scores, title + hashtags; manual trim/keep-cut/speed/order,
   9:16 / 1:1 / 16:9, filters, brightness/contrast, caption style, title overlay;
   **WebM export** captions ke saath (real-time recording).
+- **Speech captions (Whisper-style):** video ki boli usi language me timed captions ban jati hai.
+  Asal me ye **Gemini audio transcription** hai, OpenAI Whisper nahi (koi OpenAI key nahi hai).
+  Audio device par 16kHz mono WAV chunks (90s) me nikalti hai, server par store nahi hoti,
+  15 minute tak ki video. Script choice: asli script (Hindi = Devanagari) ya Hinglish Roman.
+  7 caption style presets (alag fonts/colors/pill/outline), position/size/uppercase,
+  pop/karaoke word-highlight/typewriter animation — preview aur WebM export dono me.
+  Export limitation: canvas par glow/shadow preview se thoda halka dikh sakta hai.
 - **Analyzer:** connected Instagram ka real analysis (profile + recent 25 media + insights
   jahan milein, evidence ke saath) aur alag labelled **bio-only** fallback.
 - **Thumbnail maker:** photo/video frame, headline/subtext/badge, 5 templates,

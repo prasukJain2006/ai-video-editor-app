@@ -1,3 +1,4 @@
+@import url('https://fonts.googleapis.com/css2?family=Anton&family=Archivo+Black&family=Baloo+2:wght@700;800&family=Caveat:wght@700&family=Hind:wght@500;700&family=Poppins:wght@600;800&family=Space+Grotesk:wght@700&display=swap');
 :root {
   --bg: #101014; --panel: #17171f; --panel2: #1e1e28; --line: #2b2b38;
   --text: #f2f0e9; --muted: #a7a5b5; --lime: #c8f169; --coral: #ff5c39;
@@ -151,9 +152,20 @@ label { display: block; font-weight: 600; font-size: .92rem; margin: 12px 0; }
   text-shadow: 0 2px 14px rgba(0,0,0,.9); pointer-events: none; padding: 0 12px;
 }
 .caption-live {
-  position: absolute; bottom: 9%; left: 6%; right: 6%; text-align: center;
-  font-weight: 800; line-height: 1.25; text-shadow: 0 2px 12px rgba(0,0,0,.95); pointer-events: none;
+  position: absolute; bottom: 9%; left: 6%; right: 6%; margin: 0 auto; width: fit-content; max-width: 88%;
+  text-align: center; font-weight: 800; line-height: 1.25; pointer-events: none;
 }
+.caption-live.pos-center { bottom: auto; top: 50%; transform: translateY(-50%); }
+.caption-live.pos-top { bottom: auto; top: 12%; }
+@keyframes capPop { from { transform: scale(.8); } to { transform: scale(1); } }
+.caption-live.cap-pop { animation: capPop .18s ease-out; }
+.caption-live.pos-center.cap-pop { animation: none; }
+.cap-styles { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 10px; margin: 12px 0; }
+.cap-style { display: grid; gap: 6px; justify-items: center; padding: 12px 8px; border-radius: 14px; }
+.cap-style.on { border-color: var(--lime); outline: 2px solid var(--lime); }
+.cap-style small { color: var(--muted); font-weight: 700; }
+label.check { display: flex; gap: 10px; align-items: center; }
+label.check input { width: auto; margin: 0; }
 .scores { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin-top: 18px; }
 .scores div { background: var(--panel2); border: 1px solid var(--line); border-radius: 14px; padding: 14px; color: var(--muted); font-size: .85rem; }
 .scores b { display: block; color: var(--lime); font-size: 1.5rem; }

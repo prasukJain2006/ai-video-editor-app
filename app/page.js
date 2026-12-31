@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef, useState, useCallback } from "react";
+import { CAPTION_PRESETS, presetById, segProgress } from "../lib/captions.js";
 
 const NICHES = ["Comedy / Entertainment", "Fitness / Gym", "Tech / AI", "Study / Education",
   "Food / Cooking", "Travel", "Fashion / Style", "Business / Finance", "Motivation",
@@ -239,6 +240,87 @@ function filterCss(name, bright, contrast) {
   return `${base} brightness(${bright}) contrast(${contrast})`.trim();
 }
 
+
+/* ---- Speech captions: video se audio nikaalo (device par), 16kHz mono WAV chunks ---- */
+const CHUNK_SEC = 90, MAX_SPEECH_SEC = 900; // 15 min tak
+async function decodeMono16k(file) {
+  const buf = await file.arrayBuffer();
+  const AC = window.AudioContext || window.webkitAudioContext;
+  const ctx = new AC();
+  let decoded;
+  try { decoded = await ctx.decodeAudioData(buf); }
+  catch { throw new Error("Is video se audio nahi nikal paya. MP4/MOV video try karo jisme awaaz ho."); }
+  finally { ctx.close().catch(() => {}); }
+  const rate = 16000, len = Math.floor(decoded.duration * rate);
+  const off = new OfflineAudioContext(1, len, rate);
+  const src = off.createBufferSource(); src.buffer = decoded; src.connect(off.destination); src.start();
+  const rendered = await off.startRendering();
+  return { samples: rendered.getChannelData(0), duration: decoded.duration };
+}
+function wavBase64(samples, from, to) {
+  const n = to - from, buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+  const wstr = (o, t) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+  wstr(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); wstr(8, "WAVEfmt ");
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, 16000, true); v.setUint32(28, 32000, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  wstr(36, "data"); v.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) {
+    const x = Math.max(-1, Math.min(1, samples[from + i]));
+    v.setInt16(44 + i * 2, x * 32767, true);
+  }
+  const bytes = new Uint8Array(buf); let bin = "";
+  for (let i = 0; i < bytes.length; i += 32768) bin += String.fromCharCode(...bytes.subarray(i, i + 32768));
+  return btoa(bin);
+}
+// Caption ko canvas par style ke saath draw karo (export)
+function drawCaption(ctx, seg, t, preset, opts, aw, ah) {
+  const fs = Math.round((opts.size / 28) * aw * 0.05);
+  ctx.font = `${preset.weight} ${fs}px ${preset.font}`;
+  ctx.textAlign = "center"; ctx.textBaseline = "middle";
+  let text = opts.uppercase ? seg.text.toUpperCase() : seg.text;
+  const prog = segProgress(seg, t);
+  if (opts.animation === "typewriter") text = text.slice(0, Math.max(1, Math.ceil(text.length * prog)));
+  const words = text.split(/\s+/).filter(Boolean);
+  const lines = []; let line = [];
+  for (const w of words) {
+    if (ctx.measureText([...line, w].join(" ")).width > aw * 0.86 && line.length) { lines.push(line); line = [w]; }
+    else line.push(w);
+  }
+  if (line.length) lines.push(line);
+  const lh = fs * 1.3, blockH = lines.length * lh;
+  const cy = opts.position === "top" ? ah * 0.14 : opts.position === "center" ? ah * 0.5 : ah * 0.86;
+  const scale = opts.animation === "pop" ? 0.85 + 0.15 * Math.min(1, prog * 4) : 1;
+  ctx.save(); ctx.translate(aw / 2, cy); ctx.scale(scale, scale);
+  if (preset.bg !== "transparent") {
+    const wMax = Math.max(...lines.map((l) => ctx.measureText(l.join(" ")).width));
+    ctx.fillStyle = preset.bg;
+    ctx.beginPath();
+    ctx.roundRect(-wMax / 2 - fs * 0.45, -blockH / 2 - fs * 0.28, wMax + fs * 0.9, blockH + fs * 0.56,
+      Math.min(preset.radius, fs)); ctx.fill();
+  }
+  const totalWords = seg.words?.length || words.length;
+  let wi = 0;
+  lines.forEach((ln, li) => {
+    const y = -blockH / 2 + lh * (li + 0.5);
+    let x = -ctx.measureText(ln.join(" ")).width / 2;
+    ctx.textAlign = "left";
+    for (const w of ln) {
+      const wInfo = seg.words?.[wi];
+      const active = opts.animation === "karaoke" && (wInfo
+        ? t >= wInfo.start && t < wInfo.end
+        : wi === Math.floor(prog * totalWords));
+      const done = opts.animation === "karaoke" && wInfo && t >= wInfo.end;
+      if (preset.outline !== "transparent") {
+        ctx.lineWidth = fs * 0.16; ctx.strokeStyle = preset.outline; ctx.strokeText(w, x, y);
+      }
+      ctx.fillStyle = active || done ? preset.highlight : preset.color;
+      ctx.fillText(w, x, y);
+      x += ctx.measureText(w + " ").width; wi++;
+    }
+  });
+  ctx.restore();
+}
+
 function Editor({ niche, say }) {
   const [clips, setClips] = useState([]); // {id,name,url,duration}
   const [active, setActive] = useState(0);
@@ -256,6 +338,13 @@ function Editor({ niche, say }) {
   const [busy, setBusy] = useState("");
   const [progress, setProgress] = useState(0);
   const [nowCap, setNowCap] = useState("");
+  const [captions, setCaptions] = useState([]); // speech/manual caption track {id,start,end,text,words?}
+  const [capPreset, setCapPreset] = useState("karaoke");
+  const [capPos, setCapPos] = useState("bottom");
+  const [capUpper, setCapUpper] = useState(false);
+  const [capAnim, setCapAnim] = useState("karaoke");
+  const [capScript, setCapScript] = useState("original");
+  const [nowT, setNowT] = useState(0);
   const videoRef = useRef(null);
   const clip = clips[active];
 
@@ -267,9 +356,9 @@ function Editor({ niche, say }) {
       const v = document.createElement("video");
       v.preload = "metadata"; v.src = url;
       v.onloadedmetadata = () => setClips((c) => [...c,
-        { id: Math.random().toString(36).slice(2), name: f.name, url, duration: v.duration || 0 }]);
+        { id: Math.random().toString(36).slice(2), name: f.name, url, file: f, duration: v.duration || 0 }]);
     });
-    setSegments([]); setScores(null);
+    setSegments([]); setScores(null); setCaptions([]);
   }
 
   async function extractFrames(c) {
@@ -308,6 +397,32 @@ function Editor({ niche, say }) {
     setBusy("");
   }
 
+  async function speechCaptions() {
+    if (!clip?.file) return say("Pehle video upload karo.", "err");
+    if (clip.duration > MAX_SPEECH_SEC)
+      return say(`Speech captions abhi ${MAX_SPEECH_SEC / 60} minute tak ki video par chalte hain. Chhoti clip try karo.`, "err");
+    setBusy("Video se awaaz nikal rahi hai (device par)…");
+    try {
+      const { samples, duration } = await decodeMono16k(clip.file);
+      const chunks = Math.ceil(duration / CHUNK_SEC);
+      const all = []; let language = "";
+      for (let i = 0; i < chunks; i++) {
+        setBusy(`Boli ko captions me badal raha hai… hissa ${i + 1}/${chunks}`);
+        const from = Math.floor(i * CHUNK_SEC * 16000);
+        const to = Math.min(samples.length, Math.floor((i + 1) * CHUNK_SEC * 16000));
+        const d = await api("/api/transcribe", { method: "POST", body: {
+          audio: wavBase64(samples, from, to), duration: (to - from) / 16000, script: capScript } });
+        language = d.language || language;
+        const off = i * CHUNK_SEC;
+        d.segments.forEach((sg) => all.push({ ...sg, start: sg.start + off, end: sg.end + off,
+          ...(sg.words ? { words: sg.words.map((w) => ({ ...w, start: w.start + off, end: w.end + off })) } : {}) }));
+      }
+      setCaptions(all.map((sg, i) => ({ ...sg, id: `c${i}` })));
+      say(`Speech captions ready ✅${language ? ` Language: ${language}.` : ""} Style badal kar dekho, text khud bhi edit kar sakte ho.`);
+    } catch (e) { say(e.message, "err"); }
+    setBusy("");
+  }
+  function updCap(id, patch) { setCaptions((c) => c.map((x) => (x.id === id ? { ...x, ...patch, words: undefined } : x))); }
   function upd(id, patch) { setSegments((s) => s.map((x) => (x.id === id ? { ...x, ...patch } : x))); }
   function move(id, dir) {
     setSegments((s) => {
@@ -323,6 +438,7 @@ function Editor({ niche, say }) {
 
   function onTimeUpdate() {
     const v = videoRef.current; if (!v) return;
+    setNowT(v.currentTime);
     const seg = segments.find((s) => v.currentTime >= s.start && v.currentTime < s.end);
     setNowCap(seg?.keep ? seg.caption : "");
   }
@@ -341,6 +457,7 @@ function Editor({ niche, say }) {
       v.src = clip.url; v.playsInline = true; v.crossOrigin = "anonymous";
       await new Promise((res, rej) => { v.onloadedmetadata = res; v.onerror = rej; });
 
+      await document.fonts?.ready.catch(() => {});
       const stream = canvas.captureStream(30);
       try {
         const vs = v.captureStream ? v.captureStream() : v.mozCaptureStream?.();
@@ -378,24 +495,10 @@ function Editor({ niche, say }) {
               ctx.strokeText(overlay, aw / 2, ah * 0.1);
               ctx.fillStyle = "#fff"; ctx.fillText(overlay, aw / 2, ah * 0.1);
             }
-            if (seg.caption) {
-              const fs = Math.round((capSize / 28) * aw * 0.045);
-              ctx.font = `700 ${fs}px system-ui, sans-serif`;
-              ctx.textAlign = "center";
-              const words = seg.caption.split(" ");
-              const lines = []; let line = "";
-              for (const w of words) {
-                if (ctx.measureText(line + " " + w).width > aw * 0.86 && line) { lines.push(line); line = w; }
-                else line = line ? line + " " + w : w;
-              }
-              if (line) lines.push(line);
-              lines.forEach((ln, i) => {
-                const y = ah * 0.9 - (lines.length - 1 - i) * fs * 1.25;
-                ctx.lineWidth = 7; ctx.strokeStyle = "rgba(0,0,0,.8)";
-                ctx.strokeText(ln, aw / 2, y);
-                ctx.fillStyle = capColor; ctx.fillText(ln, aw / 2, y);
-              });
-            }
+            const capSeg = captions.find((c) => v.currentTime >= c.start && v.currentTime < c.end)
+              || (seg.caption ? { start: seg.start, end: seg.end, text: seg.caption } : null);
+            if (capSeg) drawCaption(ctx, capSeg, v.currentTime, presetById(capPreset),
+              { size: capSize, position: capPos, uppercase: capUpper, animation: capAnim }, aw, ah);
             setProgress(Math.min(100, Math.round(((elapsed + (v.currentTime - seg.start) / (seg.speed || 1)) / outDur) * 100)));
             requestAnimationFrame(draw);
           };
@@ -421,7 +524,7 @@ function Editor({ niche, say }) {
       await api("/api/projects", { method: "POST", body: {
         title: title || clip.name, niche,
         data: { fileName: clip.name, duration: clip.duration, segments, scores, title, hashtags,
-          aspect, filter, bright, contrast, capSize, capColor, overlay },
+          aspect, filter, bright, contrast, capSize, capColor, overlay, captions, capPreset, capPos, capUpper, capAnim },
       }});
       say("Project save ho gaya 🗂 Projects tab me milega. Video file device par hi hai.");
     } catch (e) { say(e.message, "err"); }
@@ -454,10 +557,27 @@ function Editor({ niche, say }) {
               <video ref={videoRef} src={clip.url} controls playsInline onTimeUpdate={onTimeUpdate}
                 style={{ filter: filterCss(filter, bright, contrast) }} />
               {overlay && <div className="overlay-title">{overlay}</div>}
-              {nowCap && <div className="caption-live" style={{ fontSize: capSize, color: capColor }}>{nowCap}</div>}
+              {(() => { const pr = presetById(capPreset);
+                const cs = captions.find((c) => nowT >= c.start && nowT < c.end);
+                const txt = cs?.text || nowCap; if (!txt) return null;
+                const prog = cs ? segProgress(cs, nowT) : 0;
+                let shown = capUpper ? txt.toUpperCase() : txt;
+                if (capAnim === "typewriter" && cs) shown = shown.slice(0, Math.max(1, Math.ceil(shown.length * prog)));
+                return (<div key={cs?.id || txt} className={`caption-live pos-${capPos}${capAnim === "pop" ? " cap-pop" : ""}`}
+                  style={{ fontSize: capSize, fontFamily: pr.font, fontWeight: pr.weight, color: pr.color,
+                    background: pr.bg, borderRadius: pr.radius, textShadow: pr.shadow,
+                    WebkitTextStroke: pr.outline !== "transparent" ? `1.5px ${pr.outline}` : undefined,
+                    padding: pr.bg !== "transparent" ? "4px 14px" : 0 }}>
+                  {capAnim === "karaoke" && cs
+                    ? shown.split(/\s+/).map((w, i) => { const wi = cs.words?.[i];
+                        const on = wi ? nowT >= wi.start : i <= Math.floor(prog * shown.split(/\s+/).length);
+                        return <span key={i} style={{ color: on ? pr.highlight : pr.color }}>{w} </span>; })
+                    : shown}
+                </div>); })()}
             </div>
             <div className="row wrap">
               <button className="primary" disabled={!!busy} onClick={aiPlan}>✨ AI keep/cut + captions</button>
+              <button disabled={!!busy} onClick={speechCaptions}>🎙 Boli se captions (speech-to-text)</button>
               <button disabled={!!busy || !kept.length} onClick={exportWebM}>⬆ WebM export ({fmt(outDur)})</button>
               <button disabled={!!busy} onClick={saveProject}>🗂 Project save</button>
             </div>
@@ -488,6 +608,52 @@ function Editor({ niche, say }) {
               <label className="wide">Upar title overlay<input value={overlay} maxLength={60}
                 onChange={(e) => setOverlay(e.target.value)} placeholder="Jaise: Day 1 🔥" /></label>
             </div>
+            <h3>Caption style 🎨</h3>
+            <p className="muted">🎙 Speech captions boli gayi language me aate hain (Whisper-style AI speech-to-text, Gemini se — OpenAI Whisper nahi). Audio sirf caption banane ke liye jati hai, server par store nahi hoti. 15 minute tak ki video.</p>
+            <div className="cap-styles">
+              {CAPTION_PRESETS.map((pr) => (
+                <button key={pr.id} className={capPreset === pr.id ? "cap-style on" : "cap-style"}
+                  onClick={() => { setCapPreset(pr.id); setCapPos(pr.position); setCapUpper(pr.uppercase); setCapAnim(pr.animation); }}>
+                  <span style={{ fontFamily: pr.font, fontWeight: pr.weight, color: pr.color,
+                    background: pr.bg === "transparent" ? "#26262f" : pr.bg, borderRadius: pr.radius,
+                    textShadow: pr.shadow, padding: "2px 10px", textTransform: pr.uppercase ? "uppercase" : "none" }}>Caption</span>
+                  <small>{pr.name}</small>
+                </button>))}
+            </div>
+            <div className="controls">
+              <label>Caption jagah<select value={capPos} onChange={(e) => setCapPos(e.target.value)}>
+                <option value="bottom">Neeche</option><option value="center">Beech me</option><option value="top">Upar</option></select></label>
+              <label>Animation<select value={capAnim} onChange={(e) => setCapAnim(e.target.value)}>
+                <option value="none">Koi nahi</option><option value="pop">Pop</option>
+                <option value="karaoke">Karaoke word highlight</option><option value="typewriter">Typewriter</option></select></label>
+              <label>Speech caption script<select value={capScript} onChange={(e) => setCapScript(e.target.value)}>
+                <option value="original">Asli language/script (Hindi = Devanagari)</option>
+                <option value="hinglish">Hinglish (Roman)</option></select></label>
+              <label className="check"><input type="checkbox" checked={capUpper}
+                onChange={(e) => setCapUpper(e.target.checked)} /> SAB BADE AKSHAR (uppercase)</label>
+            </div>
+            {captions.length > 0 && (<>
+              <h4>Speech captions ({captions.length}) — text/time edit kar sakte ho</h4>
+              <div className="segments">
+                {captions.map((c) => (
+                  <div key={c.id} className="segment keep">
+                    <div className="seg-top"><span>{fmt(c.start)} → {fmt(c.end)}</span><span className="spacer" />
+                      <button className="mini" onClick={() => { const v = videoRef.current; if (v) { v.currentTime = c.start; v.play(); } }}>▶</button>
+                      <button className="mini" onClick={() => setCaptions((x) => x.filter((y) => y.id !== c.id))}>🗑</button></div>
+                    <input className="cap-input" value={c.text} maxLength={200}
+                      onChange={(e) => updCap(c.id, { text: e.target.value })} />
+                    <div className="seg-controls">
+                      <label>Start<input type="number" step="0.1" min="0" value={c.start}
+                        onChange={(e) => updCap(c.id, { start: Math.max(0, Number(e.target.value) || 0) })} /></label>
+                      <label>End<input type="number" step="0.1" min="0" value={c.end}
+                        onChange={(e) => updCap(c.id, { end: Math.max(0, Number(e.target.value) || 0) })} /></label>
+                    </div>
+                  </div>))}
+              </div>
+              <button className="mini" onClick={() => setCaptions((x) => [...x,
+                { id: `c${Date.now()}`, start: nowT, end: nowT + 2, text: "Naya caption" }].sort((a, b) => a.start - b.start))}>
+                ＋ Caption jodo (abhi ke time par)</button>
+            </>)}
             <h3>Segments {segments.length ? `(${kept.length}/${segments.length} keep)` : ""}</h3>
             {!segments.length && <p className="muted">AI plan chalao, phir har segment ko khud trim/keep/cut/speed kar sakte ho.</p>}
             <div className="segments">

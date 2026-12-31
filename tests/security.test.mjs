@@ -34,3 +34,28 @@ test("encryptionConfigured sahi key par true", () => {
   process.env.TOKEN_ENCRYPTION_KEY = "chhoti-key";
   assert.equal(encryptionConfigured(), false);
 });
+
+const { sanitizeSegments, CAPTION_PRESETS, segProgress } = await import("../lib/captions.js");
+test("transcription segments clamp/sort/filter hote hain", () => {
+  const out = sanitizeSegments([
+    { start: 5, end: 99, text: "  dusra   phrase ", words: [{ w: "dusra", start: 5, end: 5.5 }, { w: "x", start: 50, end: 51 }] },
+    { start: 0, end: 2, text: "pehla" },
+    { start: 3, end: 3, text: "zero" },
+    { start: 1, end: 2, text: "" },
+    "garbage",
+  ], 10);
+  assert.equal(out.length, 2);
+  assert.equal(out[0].text, "pehla");
+  assert.equal(out[1].end, 10);
+  assert.equal(out[1].words.length, 1);
+});
+test("caption presets kam se kam 6, sabke font/animation valid", () => {
+  assert.ok(CAPTION_PRESETS.length >= 6);
+  for (const p of CAPTION_PRESETS) {
+    assert.ok(p.font && p.color && p.name);
+    assert.ok(["none", "pop", "karaoke", "typewriter"].includes(p.animation));
+    assert.ok(["bottom", "center", "top"].includes(p.position));
+  }
+  assert.equal(segProgress({ start: 2, end: 4 }, 3), 0.5);
+  assert.equal(segProgress({ start: 2, end: 4 }, 99), 1);
+});
